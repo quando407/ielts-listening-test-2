@@ -23,6 +23,8 @@ button{font:bold 16px Arial,sans-serif;min-height:44px;padding:0 20px;border:1px
 #finish,#copy{background:#111;color:#fff}
 #sent{border:2px solid #111;padding:14px 18px;margin:20px 0}#sent h2{margin:0;border:0}
 #sent textarea{width:100%;height:150px;margin:10px 0;font:14px/1.5 monospace;padding:8px}
+#test mark{background:#ffe566;color:#111}
+#pop{position:fixed;z-index:2;min-height:40px;padding:0 14px;background:#111;color:#fff;box-shadow:0 2px 8px #0006;touch-action:none}
 [hidden]{display:none!important}
 :focus-visible{outline:3px solid #1a5fd0;outline-offset:1px}
 </style>
@@ -32,6 +34,7 @@ button{font:bold 16px Arial,sans-serif;min-height:44px;padding:0 20px;border:1px
 <div class="in">
   <h1>IELTS Listening Practice Test 2</h1>
   <p>4 parts, 40 questions. Press play once and answer while you listen. The recording includes time to read the questions and check your answers.</p>
+  <p>To mark key words, select the text and press <b>Highlight</b>. Click a highlight to remove it.</p>
   <p><label>Your name: <input type="text" id="name" autocomplete="off"></label></p>
   <section id="sent" hidden>
     <h2>Last step: send your answers to your teacher</h2>
@@ -42,13 +45,14 @@ button{font:bold 16px Arial,sans-serif;min-height:44px;padding:0 20px;border:1px
   <form id="test" autocomplete="off"></form>
   <p style="margin:28px 0"><button id="finish" form="test">Finish test</button> <button type="button" id="again" hidden>Start again</button></p>
 </div>
+<button type="button" id="pop" hidden>Highlight</button>
 <script src="questions.js"></script>
 <script>
 const $ = id => document.getElementById(id), L = 'ABCDEFGH', STORE = 'ielts-listening-2';
 const field = q => `<input type="text" id="q${q.n}" name="q${q.n}" aria-label="Question ${q.n}" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off">`;
 const draw = {
   gap: b => `<div class="box"><p class="title">${b.title}</p>${b.items.map(q => q.head ? `<h4>${q.head}</h4>` : `<div class="gap">${q.before} <b>${q.n}</b>${field(q)}${q.after}</div>`).join('')}</div>`,
-  mc: b => `<p class="title">${b.title}</p>${b.items.map(q => `<div class="q" role="radiogroup" aria-labelledby="t${q.n}"><div id="t${q.n}"><b>${q.n}</b>&ensp;${q.ask}</div>${q.opts.map((o, i) => `<label><input type="radio" name="q${q.n}" value="${L[i]}"><b>${L[i]}</b> ${o}</label>`).join('')}</div>`).join('')}`,
+  mc: b => `<p class="title">${b.title}</p>${b.items.map(q => `<div class="q" role="radiogroup" aria-labelledby="t${q.n}"><div id="t${q.n}"><b>${q.n}</b>&ensp;${q.ask}</div>${q.opts.map((o, i) => `<label><input type="radio" name="q${q.n}" value="${L[i]}"><b>${L[i]}</b> <span>${o}</span></label>`).join('')}</div>`).join('')}`,
   match: b => `<div class="box">${b.svg || b.box.map((o, i) => `<div><b>${L[i]}</b>&ensp;${o}</div>`).join('')}</div><p class="title">${b.title}</p>${b.items.map(q => `<div class="m"><span><b>${q.n}</b>&ensp;${q.ask}</span><select name="q${q.n}" id="q${q.n}" aria-label="Question ${q.n}: ${q.ask}"><option value="">–</option>${[...L].slice(0, b.count || b.box.length).map(k => `<option>${k}</option>`).join('')}</select></div>`).join('')}`
 };
 $('test').innerHTML = PAPER.map(p => `<section><h2>Part ${p.part}</h2>${p.blocks.map(b => `<h3>Questions ${b.range}</h3><p class="how">${b.how}</p>${draw[b.type](b)}`).join('')}</section>`).join('');
@@ -58,7 +62,7 @@ const get = n => ($('test').elements['q' + n].value || '').trim();
 let done = false, at = '';
 
 const count = () => { $('count').textContent = N.filter(get).length + '/40 answered'; };
-const save = () => { try { localStorage.setItem(STORE, JSON.stringify({name: $('name').value, a: N.map(get), done, at})); } catch {} };
+const save = () => { try { localStorage.setItem(STORE, JSON.stringify({name: $('name').value, a: N.map(get), done, at, marks, size: $('test').textContent.length})); } catch {} };
 document.addEventListener('input', () => { count(); save(); });
 // Enter trong ô điền từ không được nộp bài.
 $('test').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.type === 'text') e.preventDefault(); });
@@ -91,9 +95,64 @@ $('file').addEventListener('click', () => {
 });
 $('again').addEventListener('click', () => { if (confirm('Clear all answers and start again?')) { try { localStorage.removeItem(STORE); } catch {} $('test').reset(); $('name').value = ''; location.reload(); } });
 
+// Tô keyword. Mỗi đoạn tô là [đầu, cuối] tính theo vị trí chữ trong đề, nên tải lại trang vẫn tô đúng chỗ.
+let marks = [], act = null;
+const paper = $('test'), pop = $('pop');
+const words = () => { const w = document.createTreeWalker(paper, NodeFilter.SHOW_TEXT), a = []; while (w.nextNode()) a.push(w.currentNode); return a; };
+function paint() {
+  paper.querySelectorAll('mark').forEach(m => m.replaceWith(...m.childNodes));
+  paper.normalize();
+  let at = 0;
+  for (const t of words()) {
+    const from = at, to = at += t.length;
+    if (!t.data.trim() || t.parentElement.closest('select, svg')) continue;
+    // Bọc từ cuối về đầu để vị trí phía trước không bị xê dịch.
+    marks.map(([s, e], i) => [Math.max(s, from) - from, Math.min(e, to) - from, i]).filter(([s, e]) => s < e).reverse().forEach(([s, e, i]) => {
+      const m = document.createElement('mark'), part = t.splitText(s);
+      part.splitText(e - s); m.dataset.i = i; part.replaceWith(m); m.append(part);
+    });
+  }
+}
+function picked() {
+  const sel = getSelection();
+  if (!sel.rangeCount || sel.isCollapsed) return null;
+  const r = sel.getRangeAt(0), all = paper.textContent;
+  if (!r.intersectsNode(paper)) return null;
+  const pos = (node, off) => { const p = document.createRange(); p.selectNodeContents(paper); if (p.comparePoint(node, off) < 0) return 0; if (p.comparePoint(node, off) > 0) return all.length; p.setEnd(node, off); return p.toString().length; };
+  let s = pos(r.startContainer, r.startOffset), e = pos(r.endContainer, r.endOffset);
+  while (s < e && /\s/.test(all[s])) s++;
+  while (e > s && /\s/.test(all[e - 1])) e--;
+  return s < e ? {s, e, box: r.getBoundingClientRect()} : null;
+}
+function offer(text, box, fn) {
+  pop.textContent = text; pop.hidden = false; act = fn;
+  pop.style.left = Math.max(8, Math.min(box.left, innerWidth - pop.offsetWidth - 8)) + 'px';
+  pop.style.top = Math.max(70, Math.min(box.bottom + 8, innerHeight - pop.offsetHeight - 8)) + 'px';
+}
+const hide = () => { pop.hidden = true; act = null; };
+const change = next => { marks = next; paint(); getSelection().removeAllRanges(); hide(); save(); };
+function add(s, e) {
+  // Đoạn mới chạm đoạn cũ thì gộp thành một.
+  const touch = marks.filter(m => m[0] <= e && m[1] >= s), rest = marks.filter(m => !touch.includes(m));
+  change([...rest, [Math.min(s, ...touch.map(m => m[0])), Math.max(e, ...touch.map(m => m[1]))]].sort((a, b) => a[0] - b[0]));
+}
+let wait;
+document.addEventListener('selectionchange', () => {
+  clearTimeout(wait);
+  wait = setTimeout(() => { const p = picked(); if (p) offer('Highlight', p.box, () => add(p.s, p.e)); else if (pop.textContent === 'Highlight') hide(); }, 150);
+});
+paper.addEventListener('click', e => {
+  if (picked()) { if (e.target.closest('label')) e.preventDefault(); return; } // vừa kéo để tô, không phải chọn đáp án
+  const m = e.target.closest('mark');
+  if (m) offer('Remove highlight', m.getBoundingClientRect(), () => change(marks.filter((_, i) => i !== +m.dataset.i)));
+});
+pop.addEventListener('pointerdown', e => { e.preventDefault(); act?.(); });
+document.addEventListener('pointerdown', e => { if (e.target !== pop && pop.textContent !== 'Highlight') hide(); });
+addEventListener('scroll', hide, {passive: true});
+
 try {
   const s = JSON.parse(localStorage.getItem(STORE));
-  if (s) { $('name').value = s.name; at = s.at || ''; N.forEach((n, i) => { if (s.a[i]) $('test').elements['q' + n].value = s.a[i]; }); if (s.done) finish(); }
+  if (s) { $('name').value = s.name; at = s.at || ''; N.forEach((n, i) => { if (s.a[i]) $('test').elements['q' + n].value = s.a[i]; }); if (s.marks && s.size === paper.textContent.length) { marks = s.marks; paint(); } if (s.done) finish(); }
 } catch {}
 count();
 </script>
